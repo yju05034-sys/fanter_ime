@@ -24,22 +24,27 @@ jobs:
         with:
           gradle-version: '8.6'
 
-      - name: Build Debug APK
+      - name: Build APK
         run: gradle :app:assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/debug/app-debug.apk out/FANTER-Keyboard.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: FANTER-Keyboard-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
+          name: FANTER-Keyboard
+          path: out/FANTER-Keyboard.apk
+          retention-days: 90
 
-      - name: Release
+      - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: "release-${{ github.run_number }}"
-          name: "⚔️ FANTER Keyboard"
-          body: "فایل apk را دانلود و نصب کنید"
-          files: app/build/outputs/apk/debug/app-debug.apk
+          tag_name: "v${{ github.run_number }}"
+          name: "FANTER Keyboard - دانلود APK"
+          body: "فایل FANTER-Keyboard.apk را دانلود و نصب کنید"
+          files: out/FANTER-Keyboard.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
