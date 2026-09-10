@@ -25,26 +25,29 @@ jobs:
           gradle-version: '8.6'
 
       - name: Build APK
-        run: gradle :app:assembleDebug --no-daemon
-
-      - name: Rename APK
         run: |
-          mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk out/FANTER-Keyboard.apk
+          gradle :app:assembleDebug --no-daemon --info 2>&1 | grep -E "Task|error:|warning:|BUILD" | head -40
+          gradle :app:assembleDebug --no-daemon 2>&1 | tail -20
+
+      - name: Check APK
+        run: |
+          echo "=== all files in build output ==="
+          find app/build -type f 2>/dev/null | head -30
+          echo "=== APK size ==="
+          ls -lh app/build/outputs/apk/debug/ 2>/dev/null || echo "no apk dir"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: FANTER-Keyboard
-          path: out/FANTER-Keyboard.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 90
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "v${{ github.run_number }}"
-          name: "FANTER Keyboard - دانلود APK"
-          body: "فایل FANTER-Keyboard.apk را دانلود و نصب کنید"
-          files: out/FANTER-Keyboard.apk
+          name: "FANTER Keyboard"
+          files: app/build/outputs/apk/debug/app-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
