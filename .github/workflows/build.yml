@@ -19,22 +19,26 @@ jobs:
         with:
           packages: 'platforms;android-34 build-tools;34.0.0'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.6'
-
-      - name: Build APK
+      - name: Download and setup Gradle wrapper
         run: |
-          gradle :app:assembleDebug --no-daemon --info 2>&1 | grep -E "Task|error:|warning:|BUILD" | head -40
-          gradle :app:assembleDebug --no-daemon 2>&1 | tail -20
+          # دانلود gradle-wrapper.jar از gradle GitHub
+          mkdir -p gradle/wrapper
+          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.6.0/gradle/wrapper/gradle-wrapper.jar" \
+            -o gradle/wrapper/gradle-wrapper.jar
+          ls -lh gradle/wrapper/
+          
+          # ساخت gradlew script
+          cat > gradlew << 'GRADLEW'
+#!/bin/sh
+exec java -jar "$(dirname "$0")/gradle/wrapper/gradle-wrapper.jar" "$@"
+GRADLEW
+          chmod +x gradlew
 
-      - name: Check APK
+      - name: Build APK with gradlew
         run: |
-          echo "=== all files in build output ==="
-          find app/build -type f 2>/dev/null | head -30
-          echo "=== APK size ==="
-          ls -lh app/build/outputs/apk/debug/ 2>/dev/null || echo "no apk dir"
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tail -30
+          echo "--- APK ---"
+          find . -name "*.apk" -exec ls -lh {} \; 2>/dev/null
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -47,7 +51,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "v${{ github.run_number }}"
-          name: "FANTER Keyboard"
+          name: "⚔️ FANTER Keyboard - دانلود مستقیم"
+          body: "فایل app-debug.apk را دانلود و نصب کنید"
           files: app/build/outputs/apk/debug/app-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
