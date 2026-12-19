@@ -10,10 +10,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -26,7 +26,15 @@ public class IME extends InputMethodService {
 
     private static final String PREF = "fp";
     private static final String KEY = "t";
+    private static final String KEY_FX = "fx";
+    private static final String KEY_FY = "fy";
+    // نقطه پیش‌فرض «پیام قبیله» (پایین سمت چپ، حالت افقی)
+    private static final float DEF_FX = 0.0958f;
+    private static final float DEF_FY = 0.9463f;
+
     private static final long FALLBACK_MS = 25L;
+    private static final long TAP_DELAY_MS = 15L;
+    private static final long TAP_RETRY_MS = 350L;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
@@ -34,10 +42,16 @@ public class IME extends InputMethodService {
     private LinearLayout panel;
     private TextView ghost;
     private TextView btnToggle;
+    private TextView target;
     private WindowManager.LayoutParams panelLp;
+    private WindowManager.LayoutParams targetLp;
     private boolean overlayAdded = false;
+    private boolean calibrating = false;
     private boolean running = false;
+    private boolean inputActive = false;
+    private int tapAttempts = 0;
     private long lastCommit = 0;
+    private long lastTap = 0;
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -45,6 +59,20 @@ public class IME extends InputMethodService {
             if (!running) return;
             insertIfEmpty();
             h.postDelayed(this, FALLBACK_MS);
+        }
+    };
+
+    private final Runnable insertNow = new Runnable() {
+        @Override
+        public void run() {
+            insertIfEmpty();
+        }
+    };
+
+    private final Runnable tapRunnable = new Runnable() {
+        @Override
+        public void run() {
+            doTap();
         }
     };
 
@@ -60,16 +88,16 @@ public class IME extends InputMethodService {
     public void onDestroy() {
         running = false;
         h.removeCallbacksAndMessages(null);
+        removeTarget();
         removeOverlay();
         super.onDestroy();
     }
 
-    // کیبورد بدون سایز: فقط یک خط ۱ پیکسلی، پس چت‌باکس خود بازی همیشه دیده میشه
+    // کیبورد «نمایش داده نمیشه» (مثل وقتی کیبورد فیزیکی وصله)،
+    // پس بازی نوار ورودی رو پایین صفحه نگه میداره، نه بالا
     @Override
-    public View onCreateInputView() {
-        View v = new View(this);
-        v.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
-        return v;
+    public boolean onEvaluateInputViewShown() {
+        return false;
     }
 
     @Override
@@ -78,28 +106,35 @@ public class IME extends InputMethodService {
     }
 
     @Override
-    public void onStartInputView(EditorInfo info, boolean restarting) {
-        super.onStartInputView(info, restarting);
+    public void onStartInput(EditorInfo attribute, boolean restarting) {
+        super.onStartInput(attribute, restarting);
+        inputActive = true;
+        tapAttempts = 0;
+        h.removeCallbacks(tapRunnable);
         ensureOverlay();
-        if (running) insertIfEmpty();
+        if (running) h.post(insertNow);
     }
 
-    // به محض خالی شدن چت‌باکس (بعد از زدن تیک ارسال) متن دوباره میاد
+    // نوار ورودی بسته شد (تیک ارسال زده شد) -> خودکار روی «پیام قبیله» کلیک کن
+    @Override
+    public void onFinishInput() {
+        super.onFinishInput();
+        inputActive = false;
+        if (running) {
+            h.removeCallbacks(tapRunnable);
+            h.postDelayed(tapRunnable, TAP_DELAY_MS);
+        }
+    }
+
     @Override
     public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart,
                                   int newSelEnd, int candStart, int candEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candStart, candEnd);
-        if (running && newSelStart == 0 && newSelEnd == 0) {
-            h.post(new Runnable() {
-                @Override
-                public void run() {
-                    insertIfEmpty();
-                }
-            });
-        }
+        if (running && newSelStart == 0 && newSelEnd == 0) h.post(insertNow);
     }
 
     private void insertIfEmpty() {
+        if (!inputActive) return;
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         long now = SystemClock.uptimeMillis();
@@ -116,10 +151,27 @@ public class IME extends InputMethodService {
         }
     }
 
+    private void doTap() {
+        if (!running || inputActive || calibrating) return;
+        TapService s = TapService.instance;
+        if (s == null) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastTap < 40) return;
+        lastTap = now;
+        DisplayMetrics dm = realMetrics();
+        float x = prefs.getFloat(KEY_FX, DEF_FX) * dm.widthPixels;
+        float y = prefs.getFloat(KEY_FY, DEF_FY) * dm.heightPixels;
+        s.tap(x, y);
+        tapAttempts++;
+        // اگه کادر باز نشد، حداکثر دو بار دیگه تلاش کن
+        if (tapAttempts < 3) h.postDelayed(tapRunnable, TAP_RETRY_MS);
+    }
+
     private void toggle() {
         if (running) {
             running = false;
             h.removeCallbacks(tick);
+            h.removeCallbacks(tapRunnable);
             setToggleUi(false);
         } else {
             String t = prefs.getString(KEY, "");
@@ -128,8 +180,13 @@ public class IME extends InputMethodService {
                 return;
             }
             running = true;
+            tapAttempts = 0;
             setToggleUi(true);
-            insertIfEmpty();
+            if (TapService.instance == null) {
+                Toast.makeText(this, "سرویس کلیک خودکار روشن نیست (مرحله ۴ داخل برنامه)", Toast.LENGTH_LONG).show();
+            }
+            if (inputActive) insertIfEmpty();
+            else doTap();
             h.postDelayed(tick, FALLBACK_MS);
         }
     }
@@ -139,6 +196,77 @@ public class IME extends InputMethodService {
         btnToggle.setText(on ? "■" : "▶");
         btnToggle.setTextColor(on ? 0xFFFF5555 : 0xFFFF2222);
         btnToggle.setBackground(round(on ? 0xFF5A0000 : 0xFF330010, on ? 0xFFFF0000 : 0xFFCC0000, 8));
+    }
+
+    // ---------------- تنظیم نقطه کلیک ----------------
+    private void toggleCalibrate() {
+        if (!calibrating) {
+            DisplayMetrics dm = realMetrics();
+            target = new TextView(this);
+            target.setText("⊕");
+            target.setTextSize(28);
+            target.setGravity(Gravity.CENTER);
+            target.setTextColor(0xFF00FF66);
+            target.setBackground(round(0x99000000, 0xFF00FF66, 28));
+
+            targetLp = overlayParams();
+            targetLp.width = px(56);
+            targetLp.height = px(56);
+            targetLp.gravity = Gravity.TOP | Gravity.START;
+            targetLp.x = (int) (prefs.getFloat(KEY_FX, DEF_FX) * dm.widthPixels) - px(28);
+            targetLp.y = (int) (prefs.getFloat(KEY_FY, DEF_FY) * dm.heightPixels) - px(28);
+
+            target.setOnTouchListener(new View.OnTouchListener() {
+                private int sx, sy, ox, oy;
+
+                @Override
+                public boolean onTouch(View v, MotionEvent e) {
+                    switch (e.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            sx = (int) e.getRawX();
+                            sy = (int) e.getRawY();
+                            ox = targetLp.x;
+                            oy = targetLp.y;
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            targetLp.x = ox + ((int) e.getRawX() - sx);
+                            targetLp.y = oy + ((int) e.getRawY() - sy);
+                            try {
+                                wm.updateViewLayout(target, targetLp);
+                            } catch (Exception ignored) {
+                            }
+                            return true;
+                        default:
+                            return false;
+                    }
+                }
+            });
+
+            try {
+                wm.addView(target, targetLp);
+                calibrating = true;
+                Toast.makeText(this, "دایره سبز رو ببر روی «پیام قبیله» و دوباره 🎯 بزن", Toast.LENGTH_LONG).show();
+            } catch (Exception ignored) {
+            }
+        } else {
+            int[] loc = new int[2];
+            target.getLocationOnScreen(loc);
+            DisplayMetrics dm = realMetrics();
+            float fx = (loc[0] + target.getWidth() / 2f) / dm.widthPixels;
+            float fy = (loc[1] + target.getHeight() / 2f) / dm.heightPixels;
+            prefs.edit().putFloat(KEY_FX, fx).putFloat(KEY_FY, fy).apply();
+            removeTarget();
+            Toast.makeText(this, "نقطه کلیک ذخیره شد ✓", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void removeTarget() {
+        try {
+            if (target != null) wm.removeView(target);
+        } catch (Exception ignored) {
+        }
+        target = null;
+        calibrating = false;
     }
 
     // ---------------- دکمه‌های شناور ----------------
@@ -177,6 +305,16 @@ public class IME extends InputMethodService {
             }
         });
         panel.addView(sw);
+
+        TextView cal = label("🎯", 18);
+        cal.setLayoutParams(lpBtn(44));
+        cal.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleCalibrate();
+            }
+        });
+        panel.addView(cal);
 
         TextView eye = label("👁", 18);
         eye.setLayoutParams(lpBtn(44));
@@ -266,8 +404,16 @@ public class IME extends InputMethodService {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
+    }
+
+    private DisplayMetrics realMetrics() {
+        DisplayMetrics dm = new DisplayMetrics();
+        wm.getDefaultDisplay().getRealMetrics(dm);
+        return dm;
     }
 
     private LinearLayout.LayoutParams lpBtn(int wDp) {

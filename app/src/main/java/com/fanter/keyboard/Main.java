@@ -162,8 +162,15 @@ public class Main extends Activity {
             }
         });
 
+        addBtn(root, "۴. روشن کردن سرویس کلیک خودکار", 0xFF1a000a, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            }
+        });
+
         TextView note = new TextView(this);
-        note.setText("بعدش برو توی بازی، روی چت‌باکس بزن، دکمه ▶ شناور رو بزن و فقط تیک ارسال رو بزن.");
+        note.setText("بعدش برو توی بازی، دکمه 🎯 رو بزن، دایره سبز رو ببر روی «پیام قبیله» و دوباره 🎯 بزن. بعد دکمه ▶ رو بزن؛ از اون به بعد فقط تیک ارسال رو بزن.\n\nاگه گزینه ۴ خاکستری بود: تنظیمات ← برنامه‌ها ← FANTER ← سه‌نقطه ← Allow restricted settings");
         note.setTextColor(Color.parseColor("#771133"));
         note.setTextSize(12);
         note.setGravity(Gravity.CENTER);
