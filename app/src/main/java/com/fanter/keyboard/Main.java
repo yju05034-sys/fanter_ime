@@ -170,7 +170,7 @@ public class Main extends Activity {
         });
 
         TextView note = new TextView(this);
-        note.setText("بعدش برو توی بازی، دکمه 🎯 رو بزن، دایره سبز رو ببر روی «پیام قبیله» و دوباره 🎯 بزن. بعد دکمه ▶ رو بزن؛ از اون به بعد فقط تیک ارسال رو بزن.\n\nاگه گزینه ۴ خاکستری بود: تنظیمات ← برنامه‌ها ← FANTER ← سه‌نقطه ← Allow restricted settings");
+        note.setText("بعدش برو توی بازی و دکمه ▶ شناور رو بزن؛ خودش «پیام قبیله» رو باز می‌کنه و متن رو میذاره. از اون به بعد فقط تیک ارسال رو بزن.\n\nاگه گزینه ۴ خاکستری بود: تنظیمات ← برنامه‌ها ← FANTER ← سه‌نقطه ← Allow restricted settings");
         note.setTextColor(Color.parseColor("#771133"));
         note.setTextSize(12);
         note.setGravity(Gravity.CENTER);

@@ -41,7 +41,7 @@ public class TapService extends AccessibilityService {
         Path p = new Path();
         p.moveTo(x, y);
         GestureDescription.StrokeDescription stroke =
-                new GestureDescription.StrokeDescription(p, 0, 10);
+                new GestureDescription.StrokeDescription(p, 0, 8);
         GestureDescription g = new GestureDescription.Builder().addStroke(stroke).build();
         return dispatchGesture(g, null, null);
     }
