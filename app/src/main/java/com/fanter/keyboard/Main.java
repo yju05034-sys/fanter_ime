@@ -169,6 +169,72 @@ public class Main extends Activity {
             }
         });
 
+        TextView animTitle = new TextView(this);
+        animTitle.setText("پویانمایی و سرعت");
+        animTitle.setTextColor(Color.parseColor("#cc0000"));
+        animTitle.setTextSize(15);
+        animTitle.setTypeface(null, Typeface.BOLD);
+        animTitle.setGravity(Gravity.CENTER);
+        animTitle.setPadding(0, px(26), 0, px(8));
+        root.addView(animTitle);
+
+        final String[] presetNames = {"🌊  نرم", "⚡  سرعتی", "🔴  لیزری", "🚀  خیلی تند"};
+        final float[] presetScales = {0.5f, 0.25f, 0.1f, 0f};
+        final Button[] presetBtns = new Button[4];
+        final TextView animInfo = new TextView(this);
+        animInfo.setTextColor(Color.parseColor("#ffaaaa"));
+        animInfo.setTextSize(12);
+        animInfo.setGravity(Gravity.RIGHT);
+        animInfo.setPadding(px(4), px(8), px(4), 0);
+        animInfo.setText("هر پروفایل هم سرعت کلیک‌های خودکار و هم انیمیشن خود اندروید رو تنظیم می‌کنه. "
+                + "انیمیشن سیستم برای همه برنامه‌هاست و فقط انیمیشن‌های خود اندروید رو سریع می‌کنه؛ "
+                + "اگه انیمیشن نوار توی خود بازی ترسیم بشه، تغییری نمی‌بینی.");
+
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            Button pb = new Button(this);
+            pb.setText(presetNames[i]);
+            pb.setAllCaps(false);
+            pb.setTextColor(Color.parseColor("#ffcccc"));
+            pb.setTextSize(14);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, px(50));
+            plp.setMargins(0, px(5), 0, px(5));
+            pb.setLayoutParams(plp);
+            presetBtns[i] = pb;
+            pb.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    prefs.edit().putInt("prof", idx).apply();
+                    refreshPresets(presetBtns, idx);
+                    animInfo.setText(applyAnimScale(presetScales[idx]));
+                }
+            });
+            root.addView(pb);
+        }
+        refreshPresets(presetBtns, prefs.getInt("prof", 1));
+        root.addView(animInfo, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        addBtn(root, "باز کردن گزینه‌های توسعه‌دهنده", 0xFF1a000a, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+                } catch (Exception e) {
+                    Toast.makeText(Main.this,
+                            "اول فعالش کن: تنظیمات ← درباره گوشی ← اطلاعات نرم‌افزار ← ۷ بار روی شماره ساخت بزن",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        addBtn(root, "برگردوندن انیمیشن سیستم به عادی (۱×)", 0xFF1a000a, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                animInfo.setText(applyAnimScale(1f));
+            }
+        });
+
         TextView note = new TextView(this);
         note.setText("توی بازی یکی از سه دکمه رو بزن:\n▶ تیک رو خودت می‌زنی و بقیه خودکاره\n⚡ تیک رو هم خودش می‌زنه\n⏎ آزمایشی: به‌جای تیک با کلید Enter می‌فرسته (شاید نوار نبنده)\nعدد کنار دکمه‌ها سرعت واقعی رو (پیام در دقیقه) نشون میده.\n\nاگه گزینه ۴ خاکستری بود: تنظیمات ← برنامه‌ها ← FANTER ← سه‌نقطه ← Allow restricted settings");
         note.setTextColor(Color.parseColor("#771133"));
@@ -178,6 +244,33 @@ public class Main extends Activity {
         root.addView(note);
 
         setContentView(scroll);
+    }
+
+    private void refreshPresets(Button[] bs, int selected) {
+        for (int i = 0; i < bs.length; i++) {
+            bs[i].setBackground(round(i == selected ? 0xFF660010 : 0xFF1a000a,
+                    i == selected ? 0xFFff2222 : 0xFFcc0000, 10));
+        }
+    }
+
+    // مقیاس انیمیشن‌های خود اندروید (فقط اگه دسترسی ویژه داده شده باشه)
+    private String applyAnimScale(float scale) {
+        String label = scale == 0f ? "خاموش (Off)" : (scale + "x");
+        try {
+            android.content.ContentResolver cr = getContentResolver();
+            Settings.Global.putFloat(cr, Settings.Global.WINDOW_ANIMATION_SCALE, scale);
+            Settings.Global.putFloat(cr, Settings.Global.TRANSITION_ANIMATION_SCALE, scale);
+            Settings.Global.putFloat(cr, Settings.Global.ANIMATOR_DURATION_SCALE, scale);
+            return "سرعت کلیک‌ها ذخیره شد و انیمیشن سیستم روی " + label + " تنظیم شد ✓";
+        } catch (SecurityException e) {
+            return "سرعت کلیک‌ها ذخیره شد ✓\n\n"
+                    + "اندروید اجازه نداد انیمیشن سیستم از داخل برنامه عوض بشه. دو راه داری:\n"
+                    + "۱) دستی: گزینه‌های توسعه‌دهنده ← این سه تا رو روی " + label
+                    + " بذار: Window animation scale، Transition animation scale، Animator duration scale\n"
+                    + "۲) یک بار با adb (کامپیوتر یا ترموکس با adb وایرلس):\n"
+                    + "adb shell pm grant com.fanter.keyboard android.permission.WRITE_SECURE_SETTINGS\n"
+                    + "بعدش با زدن هر پروفایل، خود برنامه انیمیشن رو تنظیم می‌کنه.";
+        }
     }
 
     private void addBtn(LinearLayout parent, String text, int fill, View.OnClickListener cl) {

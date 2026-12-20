@@ -41,9 +41,15 @@ public class IME extends InputMethodService {
     private static final long SEND_FALLBACK_MS = 12L;
     private static final long RETRY_MS = 300L;
     private static final int MAX_TRIES = 3;
-    private static final int[] FIELD_STARTS = {0, 40, 80, 120, 160, 200};
-    // حالت ▶: ضربه‌های از پیش زمان‌بندی‌شده از لحظه لمس تیک (بعد از مدت معمول فشردن انگشت)
-    private static final int[] PRE_STARTS = {130, 160, 190, 220, 250, 280, 310, 340, 370, 400};
+    // پروفایل‌های سرعت (از داخل برنامه انتخاب میشه). ستون‌ها:
+    // اولین ضربه ▶، فاصله ضربه‌های ▶، تعداد ▶، فاصله باز کردن، تعداد باز کردن،
+    // فاصله ضربه‌های ⚡، تعداد ⚡، مدت هر ضربه، فاصله چک متن (میلی‌ثانیه)
+    private static final int[][] PROFILES = {
+            {150, 50, 8, 60, 5, 50, 6, 12, 14},   // نرم
+            {130, 30, 10, 40, 6, 30, 8, 8, 10},   // سرعتی
+            {110, 20, 10, 25, 8, 20, 9, 6, 8},    // لیزری
+            {90, 15, 10, 15, 10, 15, 10, 5, 5}    // خیلی تند
+    };
 
     private static final int MODE_SEMI = 0;   // ▶ تیک رو خودت میزنی
     private static final int MODE_TAP = 1;    // ⚡ تیک رو هم خودش میزنه
@@ -91,7 +97,7 @@ public class IME extends InputMethodService {
                 }
                 insertIfEmpty();
             }
-            h.postDelayed(this, TICK_MS);
+            h.postDelayed(this, prof()[8]);
         }
     };
 
@@ -261,16 +267,18 @@ public class IME extends InputMethodService {
         preGen = sessionGen;
         reopenGen = sessionGen;
         ensureCoords();
-        int n = PRE_STARTS.length;
+        int[] p = prof();
+        int[] st = schedule(p[0], p[1], p[2]);
+        int n = st.length;
         float[] xs = new float[n];
         float[] ys = new float[n];
         for (int i = 0; i < n; i++) {
             xs[i] = fieldX;
             ys[i] = fieldY;
         }
-        s.burst(xs, ys, PRE_STARTS);
+        s.burst(xs, ys, st, p[7]);
         h.removeCallbacks(preWatchdog);
-        h.postDelayed(preWatchdog, 450L);
+        h.postDelayed(preWatchdog, st[n - 1] + 60L);
     }
 
     private void insertIfEmpty() {
@@ -309,7 +317,8 @@ public class IME extends InputMethodService {
         TapService s = TapService.instance;
         if (s == null) return;
         ensureCoords();
-        int n = 8;
+        int[] p = prof();
+        int n = p[6];
         float[] xs = new float[n];
         float[] ys = new float[n];
         int[] st = new int[n];
@@ -319,12 +328,12 @@ public class IME extends InputMethodService {
         for (int i = 1; i < n; i++) {
             xs[i] = fieldX;
             ys[i] = fieldY;
-            st[i] = 30 * i;
+            st[i] = p[5] * i;
         }
-        s.burst(xs, ys, st);
+        s.burst(xs, ys, st, p[7]);
         wdGen = sessionGen;
         h.removeCallbacks(watchdog);
-        h.postDelayed(watchdog, 260L);
+        h.postDelayed(watchdog, (long) p[5] * n + 80L);
     }
 
     // همون کاری که کلید Enter یک کیبورد معمولی میکنه
@@ -340,6 +349,18 @@ public class IME extends InputMethodService {
             ic.sendKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0));
             ic.sendKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0));
         }
+    }
+
+    private int[] prof() {
+        int i = prefs.getInt("prof", 1);
+        if (i < 0 || i >= PROFILES.length) i = 1;
+        return PROFILES[i];
+    }
+
+    private int[] schedule(int first, int stride, int n) {
+        int[] a = new int[n];
+        for (int i = 0; i < n; i++) a[i] = first + stride * i;
+        return a;
     }
 
     private void countSend() {
@@ -358,14 +379,16 @@ public class IME extends InputMethodService {
         TapService s = TapService.instance;
         if (s == null) return;
         ensureCoords();
-        int n = FIELD_STARTS.length;
+        int[] p = prof();
+        int[] st = schedule(0, p[3], p[4]);
+        int n = st.length;
         float[] xs = new float[n];
         float[] ys = new float[n];
         for (int i = 0; i < n; i++) {
             xs[i] = fieldX;
             ys[i] = fieldY;
         }
-        s.burst(xs, ys, FIELD_STARTS);
+        s.burst(xs, ys, st, p[7]);
     }
 
     private void ensureCoords() {
@@ -401,7 +424,7 @@ public class IME extends InputMethodService {
         }
         if (inputActive) insertIfEmpty();
         else startReopen();
-        h.postDelayed(tick, TICK_MS);
+        h.postDelayed(tick, prof()[8]);
         h.post(rateRunnable);
     }
 

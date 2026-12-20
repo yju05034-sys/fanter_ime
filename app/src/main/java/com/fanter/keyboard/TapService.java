@@ -37,13 +37,13 @@ public class TapService extends AccessibilityService {
     }
 
     // چند ضربه با زمان‌بندی دقیق در یک ژست (تاخیر ارسال فقط یک بار پرداخت میشه)
-    public boolean burst(float[] xs, float[] ys, int[] startMs) {
+    public boolean burst(float[] xs, float[] ys, int[] startMs, int durMs) {
         int n = Math.min(xs.length, GestureDescription.getMaxStrokeCount());
         GestureDescription.Builder b = new GestureDescription.Builder();
         for (int i = 0; i < n; i++) {
             Path p = new Path();
             p.moveTo(xs[i], ys[i]);
-            b.addStroke(new GestureDescription.StrokeDescription(p, startMs[i], 8));
+            b.addStroke(new GestureDescription.StrokeDescription(p, startMs[i], Math.max(1, durMs)));
         }
         return dispatchGesture(b.build(), null, null);
     }
