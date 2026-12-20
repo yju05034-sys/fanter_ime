@@ -170,7 +170,7 @@ public class Main extends Activity {
         });
 
         TextView note = new TextView(this);
-        note.setText("بعدش برو توی بازی: دکمه ▶ یعنی تو تیک رو می‌زنی و بقیه خودکاره. دکمه ⚡ یعنی تیک رو هم خودش می‌زنه (سریع‌ترین حالت). عدد کنار دکمه‌ها سرعت واقعی رو (پیام در دقیقه) نشون میده.\n\nاگه گزینه ۴ خاکستری بود: تنظیمات ← برنامه‌ها ← FANTER ← سه‌نقطه ← Allow restricted settings");
+        note.setText("توی بازی یکی از سه دکمه رو بزن:\n▶ تیک رو خودت می‌زنی و بقیه خودکاره\n⚡ تیک رو هم خودش می‌زنه\n⏎ آزمایشی: به‌جای تیک با کلید Enter می‌فرسته (شاید نوار نبنده)\nعدد کنار دکمه‌ها سرعت واقعی رو (پیام در دقیقه) نشون میده.\n\nاگه گزینه ۴ خاکستری بود: تنظیمات ← برنامه‌ها ← FANTER ← سه‌نقطه ← Allow restricted settings");
         note.setTextColor(Color.parseColor("#771133"));
         note.setTextSize(12);
         note.setGravity(Gravity.CENTER);

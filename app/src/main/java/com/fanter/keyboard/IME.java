@@ -13,6 +13,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -30,7 +31,7 @@ public class IME extends InputMethodService {
     private static final String PREF = "fp";
     private static final String KEY = "t";
 
-    // کادر «پیام قبیله» (وقتی نوار بسته‌ست) و دکمه تیک ✓ (وقتی نوار بازه)
+    // کادر «پیام قبیله» (نوار بسته) و دکمه تیک ✓ (نوار باز)
     private static final float FIELD_FX = 0.0958f;
     private static final float FIELD_FY = 0.9463f;
     private static final float OK_FX = 0.0563f;
@@ -41,20 +42,28 @@ public class IME extends InputMethodService {
     private static final long RETRY_MS = 300L;
     private static final int MAX_TRIES = 3;
     private static final int[] FIELD_STARTS = {0, 40, 80, 120, 160, 200};
+    // حالت ▶: ضربه‌های از پیش زمان‌بندی‌شده از لحظه لمس تیک (بعد از مدت معمول فشردن انگشت)
+    private static final int[] PRE_STARTS = {130, 160, 190, 220, 250, 280, 310, 340, 370, 400};
+
+    private static final int MODE_SEMI = 0;   // ▶ تیک رو خودت میزنی
+    private static final int MODE_TAP = 1;    // ⚡ تیک رو هم خودش میزنه
+    private static final int MODE_ENTER = 2;  // ⏎ ارسال با کلید Enter (آزمایشی)
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private WindowManager wm;
     private LinearLayout panel;
     private TextView ghost;
+    private View watcher;
     private TextView btnToggle;
     private TextView btnAuto;
+    private TextView btnEnter;
     private TextView rateView;
     private WindowManager.LayoutParams panelLp;
     private boolean overlayAdded = false;
 
     private boolean running = false;
-    private boolean autoSend = false;
+    private int sendMode = MODE_SEMI;
     private boolean inputActive = false;
     private boolean committed = false;
     private boolean sawText = false;
@@ -65,6 +74,9 @@ public class IME extends InputMethodService {
     private int reopenTries = 0;
     private int sentGen = -1;
     private int wdGen = -1;
+    private int preGen = -1;
+    private int clearCount = 0;
+    private int enterWdClear = 0;
     private boolean coordsReady = false;
     private float fieldX, fieldY, okX, okY;
     private final ArrayDeque<Long> stamps = new ArrayDeque<Long>();
@@ -100,10 +112,11 @@ public class IME extends InputMethodService {
         }
     };
 
+    // حالت ⚡: اگه بعد از ارسال نوار باز موند و متن هنوز هست، دوباره بفرست
     private final Runnable watchdog = new Runnable() {
         @Override
         public void run() {
-            if (!running || !autoSend || sessionGen != wdGen) return;
+            if (!running || sendMode != MODE_TAP || sessionGen != wdGen) return;
             if (inputActive) {
                 if (committed) {
                     sentGen = -1;
@@ -113,6 +126,32 @@ public class IME extends InputMethodService {
                 }
             } else {
                 reopenGen = -1;
+                startReopen();
+            }
+        }
+    };
+
+    // حالت ⏎: اگه Enter هیچ اثری نداشت، خبر بده و متوقف شو
+    private final Runnable enterWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (!running || sendMode != MODE_ENTER) return;
+            if (clearCount == enterWdClear && inputActive && committed) {
+                Toast.makeText(IME.this, "ارسال با Enter کار نکرد؛ از ⚡ یا ▶ استفاده کن", Toast.LENGTH_LONG).show();
+                stopAll();
+            }
+        }
+    };
+
+    // حالت ▶: اگه بعد از ضربه‌های از پیش زمان‌بندی‌شده نوار بسته و باز نشده، حلقه تلاش دوباره
+    private final Runnable preWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (!running || sendMode != MODE_SEMI || sessionGen != preGen) return;
+            reopenGen = -1;
+            if (inputActive) {
+                preGen = -1;
+            } else {
                 startReopen();
             }
         }
@@ -162,7 +201,6 @@ public class IME extends InputMethodService {
         return false;
     }
 
-    // نوار ورودی باز شد -> همون لحظه متن رو بذار
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
@@ -173,20 +211,16 @@ public class IME extends InputMethodService {
         holdUntil = 0;
         h.removeCallbacks(reopenRunnable);
         ensureOverlay();
-        if (running) {
-            stamps.addLast(SystemClock.uptimeMillis());
-            insertIfEmpty();
-        }
+        if (running) insertIfEmpty();
     }
 
-    // نوار ورودی بسته شد -> همون لحظه روی «پیام قبیله» کلیک کن
     @Override
     public void onFinishInput() {
         super.onFinishInput();
         inputActive = false;
         committed = false;
         sawText = false;
-        if (running && !autoSend) startReopen();
+        if (running && sendMode != MODE_TAP) startReopen();
     }
 
     @Override
@@ -197,7 +231,7 @@ public class IME extends InputMethodService {
         if (newSelStart > 0 || newSelEnd > 0) {
             if (committed) {
                 sawText = true;
-                if (autoSend) maybeSend();
+                if (sendMode != MODE_SEMI) maybeSend();
             }
             return;
         }
@@ -209,10 +243,34 @@ public class IME extends InputMethodService {
                 committed = false;
                 sawText = false;
                 sentGen = -1;
-                holdUntil = SystemClock.uptimeMillis() + 120L;
-                if (!autoSend) startReopen();
+                clearCount++;
+                holdUntil = SystemClock.uptimeMillis() + (sendMode == MODE_ENTER ? 25L : 120L);
+                if (sendMode == MODE_SEMI) {
+                    countSend();
+                    startReopen();
+                }
             }
         }
+    }
+
+    // اولین لحظه لمس تیک توسط خودت (ACTION_OUTSIDE) -> ضربه‌های «پیام قبیله» از پیش زمان‌بندی میشن
+    private void onOutsideTouch() {
+        if (!running || sendMode != MODE_SEMI || !inputActive || !committed || preGen == sessionGen) return;
+        TapService s = TapService.instance;
+        if (s == null) return;
+        preGen = sessionGen;
+        reopenGen = sessionGen;
+        ensureCoords();
+        int n = PRE_STARTS.length;
+        float[] xs = new float[n];
+        float[] ys = new float[n];
+        for (int i = 0; i < n; i++) {
+            xs[i] = fieldX;
+            ys[i] = fieldY;
+        }
+        s.burst(xs, ys, PRE_STARTS);
+        h.removeCallbacks(preWatchdog);
+        h.postDelayed(preWatchdog, 450L);
     }
 
     private void insertIfEmpty() {
@@ -229,20 +287,27 @@ public class IME extends InputMethodService {
             ic.commitText(t, 1);
             committed = true;
             commitTime = SystemClock.uptimeMillis();
-            if (autoSend) h.postDelayed(sendRunnable, SEND_FALLBACK_MS);
+            if (sendMode != MODE_SEMI) h.postDelayed(sendRunnable, SEND_FALLBACK_MS);
         } else {
             committed = true;
             sawText = true;
-            if (autoSend) maybeSend();
+            if (sendMode != MODE_SEMI) maybeSend();
         }
     }
 
-    // حالت ⚡: تیک ارسال رو هم خودش میزنه و بعدش چند بار روی «پیام قبیله» کلیک میکنه
     private void maybeSend() {
-        if (!running || !autoSend || !inputActive || sentGen == sessionGen) return;
+        if (!running || sendMode == MODE_SEMI || !inputActive || sentGen == sessionGen) return;
+        sentGen = sessionGen;
+        countSend();
+        if (sendMode == MODE_ENTER) {
+            pressEnter();
+            enterWdClear = clearCount;
+            h.removeCallbacks(enterWatchdog);
+            h.postDelayed(enterWatchdog, 600L);
+            return;
+        }
         TapService s = TapService.instance;
         if (s == null) return;
-        sentGen = sessionGen;
         ensureCoords();
         int n = 8;
         float[] xs = new float[n];
@@ -260,6 +325,25 @@ public class IME extends InputMethodService {
         wdGen = sessionGen;
         h.removeCallbacks(watchdog);
         h.postDelayed(watchdog, 260L);
+    }
+
+    // همون کاری که کلید Enter یک کیبورد معمولی میکنه
+    private void pressEnter() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        EditorInfo ei = getCurrentInputEditorInfo();
+        int action = ei == null ? EditorInfo.IME_ACTION_NONE : (ei.imeOptions & EditorInfo.IME_MASK_ACTION);
+        if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+            ic.performEditorAction(action);
+        } else {
+            long t = SystemClock.uptimeMillis();
+            ic.sendKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0));
+            ic.sendKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0));
+        }
+    }
+
+    private void countSend() {
+        stamps.addLast(SystemClock.uptimeMillis());
     }
 
     private void startReopen() {
@@ -295,7 +379,7 @@ public class IME extends InputMethodService {
         coordsReady = true;
     }
 
-    private void toggle(boolean full) {
+    private void toggle(int mode) {
         if (running) {
             stopAll();
             return;
@@ -306,12 +390,13 @@ public class IME extends InputMethodService {
             return;
         }
         running = true;
-        autoSend = full;
+        sendMode = mode;
         reopenGen = -1;
         sentGen = -1;
+        preGen = -1;
         stamps.clear();
         setRunUi();
-        if (TapService.instance == null) {
+        if (mode != MODE_ENTER && TapService.instance == null) {
             Toast.makeText(this, "سرویس کلیک خودکار روشن نیست (مرحله ۴ داخل برنامه)", Toast.LENGTH_LONG).show();
         }
         if (inputActive) insertIfEmpty();
@@ -322,19 +407,22 @@ public class IME extends InputMethodService {
 
     private void stopAll() {
         running = false;
-        autoSend = false;
+        sendMode = MODE_SEMI;
         h.removeCallbacks(tick);
         h.removeCallbacks(reopenRunnable);
         h.removeCallbacks(sendRunnable);
         h.removeCallbacks(watchdog);
+        h.removeCallbacks(enterWatchdog);
+        h.removeCallbacks(preWatchdog);
         h.removeCallbacks(rateRunnable);
         setRunUi();
         if (rateView != null) rateView.setText("0/min");
     }
 
     private void setRunUi() {
-        if (btnToggle != null) styleBtn(btnToggle, running && !autoSend, "■", "▶");
-        if (btnAuto != null) styleBtn(btnAuto, running && autoSend, "■", "⚡");
+        if (btnToggle != null) styleBtn(btnToggle, running && sendMode == MODE_SEMI, "■", "▶");
+        if (btnAuto != null) styleBtn(btnAuto, running && sendMode == MODE_TAP, "■", "⚡");
+        if (btnEnter != null) styleBtn(btnEnter, running && sendMode == MODE_ENTER, "■", "⏎");
     }
 
     private void styleBtn(TextView b, boolean on, String onText, String offText) {
@@ -359,24 +447,34 @@ public class IME extends InputMethodService {
         panel.addView(handle);
 
         btnToggle = label("▶", 18);
-        btnToggle.setLayoutParams(lpBtn(50));
+        btnToggle.setLayoutParams(lpBtn(48));
         btnToggle.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                toggle(false);
+                toggle(MODE_SEMI);
             }
         });
         panel.addView(btnToggle);
 
         btnAuto = label("⚡", 18);
-        btnAuto.setLayoutParams(lpBtn(50));
+        btnAuto.setLayoutParams(lpBtn(48));
         btnAuto.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                toggle(true);
+                toggle(MODE_TAP);
             }
         });
         panel.addView(btnAuto);
+
+        btnEnter = label("⏎", 18);
+        btnEnter.setLayoutParams(lpBtn(48));
+        btnEnter.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggle(MODE_ENTER);
+            }
+        });
+        panel.addView(btnEnter);
 
         TextView sw = label("⇄", 18);
         sw.setLayoutParams(lpBtn(44));
@@ -436,6 +534,26 @@ public class IME extends InputMethodService {
         ghostLp.x = px(2);
         ghostLp.y = px(2);
 
+        // پنجره ۱×۱ نامرئی که فقط لحظه لمس بیرون از خودش رو میفهمه
+        watcher = new View(this);
+        watcher.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_OUTSIDE) onOutsideTouch();
+                return false;
+            }
+        });
+        WindowManager.LayoutParams watcherLp = new WindowManager.LayoutParams(
+                1, 1,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        watcherLp.gravity = Gravity.TOP | Gravity.START;
+
         handle.setOnTouchListener(new View.OnTouchListener() {
             private int sx, sy, ox, oy;
 
@@ -465,6 +583,7 @@ public class IME extends InputMethodService {
         try {
             wm.addView(panel, panelLp);
             wm.addView(ghost, ghostLp);
+            wm.addView(watcher, watcherLp);
             overlayAdded = true;
         } catch (Exception ignored) {
         }
@@ -477,6 +596,10 @@ public class IME extends InputMethodService {
         }
         try {
             if (ghost != null) wm.removeView(ghost);
+        } catch (Exception ignored) {
+        }
+        try {
+            if (watcher != null) wm.removeView(watcher);
         } catch (Exception ignored) {
         }
         overlayAdded = false;
