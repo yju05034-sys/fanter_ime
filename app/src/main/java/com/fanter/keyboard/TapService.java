@@ -36,13 +36,15 @@ public class TapService extends AccessibilityService {
         super.onDestroy();
     }
 
-    // یک ضربه سریع روی نقطه (x, y) از صفحه
-    public boolean tap(float x, float y) {
-        Path p = new Path();
-        p.moveTo(x, y);
-        GestureDescription.StrokeDescription stroke =
-                new GestureDescription.StrokeDescription(p, 0, 8);
-        GestureDescription g = new GestureDescription.Builder().addStroke(stroke).build();
-        return dispatchGesture(g, null, null);
+    // چند ضربه با زمان‌بندی دقیق در یک ژست (تاخیر ارسال فقط یک بار پرداخت میشه)
+    public boolean burst(float[] xs, float[] ys, int[] startMs) {
+        int n = Math.min(xs.length, GestureDescription.getMaxStrokeCount());
+        GestureDescription.Builder b = new GestureDescription.Builder();
+        for (int i = 0; i < n; i++) {
+            Path p = new Path();
+            p.moveTo(xs[i], ys[i]);
+            b.addStroke(new GestureDescription.StrokeDescription(p, startMs[i], 8));
+        }
+        return dispatchGesture(b.build(), null, null);
     }
 }
