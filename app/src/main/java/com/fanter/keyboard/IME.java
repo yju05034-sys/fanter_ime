@@ -86,6 +86,9 @@ public class IME extends InputMethodService {
     private boolean coordsReady = false;
     private float fieldX, fieldY, okX, okY;
     private final ArrayDeque<Long> stamps = new ArrayDeque<Long>();
+    // اندازه‌گیری مدتی که نوار بسته می‌مونه (بین بسته شدن و باز شدن دوباره)
+    private long finishTime = 0;
+    private float gapEma = -1f;
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -169,7 +172,10 @@ public class IME extends InputMethodService {
             if (!running) return;
             long now = SystemClock.uptimeMillis();
             while (!stamps.isEmpty() && now - stamps.peekFirst() > 5000L) stamps.pollFirst();
-            if (rateView != null) rateView.setText((stamps.size() * 12) + "/min");
+            if (rateView != null) {
+                String g = gapEma < 0f ? "--" : (Math.round(gapEma) + "ms");
+                rateView.setText((stamps.size() * 12) + "/min\n" + g);
+            }
             h.postDelayed(this, 500L);
         }
     };
@@ -210,6 +216,11 @@ public class IME extends InputMethodService {
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
+        if (finishTime > 0) {
+            long gap = SystemClock.uptimeMillis() - finishTime;
+            if (gap >= 0 && gap < 2000) gapEma = gapEma < 0f ? gap : gapEma * 0.7f + gap * 0.3f;
+            finishTime = 0;
+        }
         sessionGen++;
         inputActive = true;
         committed = false;
@@ -223,6 +234,7 @@ public class IME extends InputMethodService {
     @Override
     public void onFinishInput() {
         super.onFinishInput();
+        finishTime = SystemClock.uptimeMillis();
         inputActive = false;
         committed = false;
         sawText = false;
@@ -418,6 +430,8 @@ public class IME extends InputMethodService {
         sentGen = -1;
         preGen = -1;
         stamps.clear();
+        gapEma = -1f;
+        finishTime = 0;
         setRunUi();
         if (mode != MODE_ENTER && TapService.instance == null) {
             Toast.makeText(this, "سرویس کلیک خودکار روشن نیست (مرحله ۴ داخل برنامه)", Toast.LENGTH_LONG).show();
